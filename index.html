@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Muse Game Lab — 미니게임 모음</title>
+<meta name="description" content="Claude + OpenAI로 만든 무료 브라우저 미니게임. 별 받기, 동물 머지, 화살표 탈출, 타워디펜스." />
+<meta property="og:title" content="Muse Game Lab — 무료 미니게임" />
+<meta property="og:description" content="설치 없이 바로 즐기는 브라우저 미니게임 모음." />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="https://web-production-e2477.up.railway.app/games/assets/merge/lvl9.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{min-height:100vh;background:linear-gradient(180deg,#14132a,#0e1020);color:#fff;font-family:-apple-system,"Malgun Gothic",system-ui,sans-serif;padding:32px 16px 48px;}
+  .wrap{max-width:720px;margin:0 auto;}
+  header{text-align:center;margin-bottom:28px;}
+  h1{font-size:34px;background:linear-gradient(90deg,#a99bff,#ffd34d);-webkit-background-clip:text;background-clip:text;color:transparent;}
+  header p{opacity:.7;margin-top:8px;font-size:15px;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;}
+  a.card{display:flex;gap:14px;align-items:center;text-decoration:none;color:#fff;background:#1b1e3a;border:1px solid #2a2e52;border-radius:16px;padding:16px;transition:transform .1s,border-color .15s;}
+  a.card:hover{transform:translateY(-3px);border-color:#7c5cff;}
+  .ico{width:64px;height:64px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:34px;flex-shrink:0;}
+  .meta b{font-size:18px;display:block;}
+  .meta small{opacity:.7;font-size:13px;line-height:1.5;}
+  footer{text-align:center;opacity:.45;font-size:12px;margin-top:34px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🎮 Muse Game Lab</h1>
+    <p>설치 없이 바로 즐기는 무료 브라우저 미니게임. Claude + OpenAI 제작.</p>
+  </header>
+  <div class="grid">
+    <a class="card" href="tower-defense.html">
+      <div class="ico" style="background:linear-gradient(135deg,#7c5cff,#2b8)">🏰</div>
+      <div class="meta"><b>Muse Kingdom: Infinite</b><small>타워디펜스 · 가챠·조합으로 타워를 키워 왕국을 지켜라</small></div>
+    </a>
+    <a class="card" href="muse-merge.html">
+      <div class="ico" style="background:linear-gradient(135deg,#ff7eb6,#ffd34d)">🐯</div>
+      <div class="meta"><b>Muse Merge</b><small>수박게임류 · 같은 동물을 합쳐 더 큰 동물로</small></div>
+    </a>
+    <a class="card" href="arrow-escape.html">
+      <div class="ico" style="background:linear-gradient(135deg,#5cd0ff,#2d8fe0)">➡️</div>
+      <div class="meta"><b>Arrow Escape</b><small>퍼즐 · 얽힌 화살표를 방향대로 모두 탈출시켜라</small></div>
+    </a>
+    <a class="card" href="star-catcher.html">
+      <div class="ico" style="background:linear-gradient(135deg,#ffd34d,#ff8a5c)">⭐</div>
+      <div class="meta"><b>Star Catcher</b><small>아케이드 · 별을 받고 폭탄을 피하라</small></div>
+    </a>
+  </div>
+  <footer>Muse Game Lab · 모든 게임 무료 · 모바일/PC 지원</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Arrow Escape</title>
+<meta name="description" content="얽힌 화살표를 방향대로 모두 탈출시켜라! 두뇌 퍼즐" />
+<meta property="og:title" content="Arrow Escape" />
+<meta property="og:description" content="얽힌 화살표를 방향대로 모두 탈출시켜라! 두뇌 퍼즐" />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="https://web-production-e2477.up.railway.app/games/assets/og/arrow-escape.png" />
+<meta name="twitter:card" content="summary_large_image" />
+
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { height:100%; background:#101225; overflow:hidden; font-family:-apple-system,"Malgun Gothic",system-ui,sans-serif; color:#fff; }
+  #wrap { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; }
+  canvas { background:#f4f5fb; touch-action:manipulation; border-radius:12px; box-shadow:0 0 50px rgba(124,92,255,.35); }
+  .hud { position:absolute; top:12px; left:0; right:0; display:flex; justify-content:space-between; padding:0 22px; font-weight:700; font-size:18px; text-shadow:0 2px 6px rgba(0,0,0,.5); pointer-events:none; }
+  .overlay { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; text-align:center; background:rgba(8,8,20,.75); backdrop-filter:blur(4px); }
+  .overlay.hidden { display:none; }
+  h1 { font-size:32px; background:linear-gradient(90deg,#a99bff,#5cd0ff); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  p { opacity:.85; font-size:15px; line-height:1.6; max-width:330px; }
+  button { font-size:18px; font-weight:700; padding:14px 34px; border:none; border-radius:14px; background:#7c5cff; color:#fff; cursor:pointer; box-shadow:0 6px 20px rgba(124,92,255,.5); }
+  button:active { transform:scale(.95); }
+  .badge { font-size:12px; opacity:.55; position:absolute; bottom:10px; width:100%; text-align:center; }
+  #toast { position:absolute; top:54%; left:0; right:0; text-align:center; font-size:22px; font-weight:800; opacity:0; transition:opacity .3s; pointer-events:none; text-shadow:0 2px 10px #000; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div class="hud"><div id="lvl">레벨 1</div><div id="left">남은 0</div><div id="moves">이동 0</div></div>
+  <div id="toast"></div>
+  <div id="start" class="overlay">
+    <h1>Arrow Escape</h1>
+    <p>꺾인 화살표들이 미로처럼 얽혀 있어요.<br/>화살표를 누르면 <b style="color:#5cd0ff">머리 방향으로 빠져나갑니다.</b><br/>앞이 다른 화살표로 막혀 있으면 못 나가요.<br/>전부 내보내면 클리어!</p>
+    <button id="startBtn">시작하기</button>
+    <div class="badge">Muse Game Lab · Arrow Escape</div>
+  </div>
+  <div id="over" class="overlay hidden">
+    <h1 id="overTitle">클리어!</h1>
+    <p id="overMsg"></p>
+    <button id="nextBtn">다음 레벨</button>
+  </div>
+</div>
+<script>
+const cv=document.getElementById('game'),ctx=cv.getContext('2d');
+const lvlEl=document.getElementById('lvl'),leftEl=document.getElementById('left'),movesEl=document.getElementById('moves');
+const startOv=document.getElementById('start'),overOv=document.getElementById('over'),overTitle=document.getElementById('overTitle'),overMsg=document.getElementById('overMsg'),toast=document.getElementById('toast');
+const nextBtn=document.getElementById('nextBtn');
+
+const D=[{x:0,y:-1},{x:1,y:0},{x:0,y:1},{x:-1,y:0}]; // 0=up,1=right,2=down,3=left
+const opp=d=>(d+2)%4, perp=d=>[(d+1)%4,(d+3)%4];
+const PAL=['#e8467c','#f5a623','#2bb673','#2d8fe0','#7c5cff','#ff6b6b','#16b5a3','#b059d6'];
+
+let N=8, cell=44, pad=14, BW=0, level=1, arrows=[], occ=[], flying=[], moves=0, remaining=0, state='start', uid=0;
+
+function sizeFor(){
+  const availW=Math.min(window.innerWidth,460), availH=window.innerHeight;
+  const side=Math.floor(Math.min(availW, availH*0.82));
+  BW=side; pad=Math.round(side*0.05); cell=Math.floor((BW-2*pad)/N);
+  const DPR=Math.min(window.devicePixelRatio||1,2);
+  cv.style.width=BW+'px'; cv.style.height=BW+'px'; cv.width=BW*DPR; cv.height=BW*DPR; ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+addEventListener('resize',sizeFor);
+
+const inb=(x,y)=>x>=0&&x<N&&y>=0&&y<N;
+// 머리에서 hd방향 테두리까지(머리칸 제외)가 '다른' 화살표 없이 비었나. selfId는 자기 몸통(머리 따라 나가므로 장애물 아님)을 제외.
+function rayClear(hx,hy,hd,selfId){
+  let x=hx+D[hd].x, y=hy+D[hd].y;
+  while(inb(x,y)){ const id=occ[y][x]; if(id!=null && id!==selfId) return false; x+=D[hd].x; y+=D[hd].y; }
+  return true;
+}
+
+// 솔버: 머리 직선로가 '다른 살아있는' 화살표 없이 비면 제거 가능. 제거는 칸을 비우기만 하므로(단조),
+// 풀 수 있는 화살표를 계속 제거해 전부 비면 solvable. 자기 몸통은 장애물 아님.
+function isSolvable(){
+  const set=new Set(arrows.map(a=>a.id));
+  while(set.size){
+    let removed=false;
+    for(const a of arrows){
+      if(!set.has(a.id)) continue;
+      const h=a.cells[0]; let x=h.x+D[a.hd].x, y=h.y+D[a.hd].y, clear=true;
+      while(inb(x,y)){ const id=occ[y][x]; if(id!=null && id!==a.id && set.has(id)){clear=false;break;} x+=D[a.hd].x; y+=D[a.hd].y; }
+      if(clear){ set.delete(a.id); removed=true; }
+    }
+    if(!removed) return false;
+  }
+  return true;
+}
+function buildBoard(){
+  occ=Array.from({length:N},()=>Array(N).fill(null));
+  arrows=[]; flying=[]; uid=0;
+  const target=Math.floor(N*N*0.30)+level+3;
+  let tries=0;
+  while(arrows.length<target && tries<target*60){
+    tries++;
+    const hd=Math.floor(Math.random()*4);
+    const hx=Math.floor(Math.random()*N), hy=Math.floor(Math.random()*N);
+    if(occ[hy][hx]!=null) continue;
+    if(!rayClear(hx,hy,hd)) continue;            // 머리 앞 탈출로가 비어야(=먼저 뺄 수 있는 화살표)
+    // 몸통을 머리 뒤쪽으로 꺾어가며 생성
+    const cells=[{x:hx,y:hy}]; const seen=new Set([hx+','+hy]);
+    let cur={x:hx,y:hy}, bdir=opp(hd); const len=2+Math.floor(Math.random()*4); // 총 2~5칸
+    for(let k=0;k<len-1;k++){
+      if(Math.random()<0.45){ const ps=perp(bdir); bdir=ps[Math.floor(Math.random()*2)]; } // 꺾기
+      let nx=cur.x+D[bdir].x, ny=cur.y+D[bdir].y;
+      if(!inb(nx,ny)||occ[ny][nx]!=null||seen.has(nx+','+ny)){
+        const ps=perp(bdir); let ok=false;
+        for(const pd of ps){ const ax=cur.x+D[pd].x, ay=cur.y+D[pd].y; if(inb(ax,ay)&&occ[ay][ax]==null&&!seen.has(ax+','+ay)){bdir=pd;nx=ax;ny=ay;ok=true;break;} }
+        if(!ok) break;
+      }
+      cells.push({x:nx,y:ny}); seen.add(nx+','+ny); cur={x:nx,y:ny};
+    }
+    if(cells.length<2) continue;                 // 꺾인 맛 위해 최소 2칸
+    const id=uid++, color=PAL[id%PAL.length];
+    for(const c of cells) occ[c.y][c.x]=id;
+    arrows.push({id,cells,hd,color,shake:0});
+  }
+}
+function genLevel(){
+  N=Math.min(7+Math.floor((level-1)/2),11);
+  let attempt=0;
+  do { buildBoard(); attempt++; } while(!isSolvable() && attempt<60); // 솔버 검증 — 안 풀리면 재생성(교착 0 보장)
+  remaining=arrows.length; moves=0; sizeFor(); updateHud();
+}
+function updateHud(){ lvlEl.textContent='레벨 '+level; leftEl.textContent='남은 '+remaining; movesEl.textContent='이동 '+moves; }
+const cx=i=>pad+(i+0.5)*cell, cy=j=>pad+(j+0.5)*cell;
+
+function drawArrowPath(cells,hd,color,ox,oy,alpha){
+  ox=ox||0; oy=oy||0; ctx.save(); ctx.globalAlpha=alpha==null?1:alpha;
+  ctx.strokeStyle=color; ctx.lineWidth=Math.max(5,cell*0.16); ctx.lineCap='round'; ctx.lineJoin='round';
+  ctx.beginPath();
+  for(let i=cells.length-1;i>=0;i--){ const px=cx(cells[i].x)+ox, py=cy(cells[i].y)+oy; if(i===cells.length-1)ctx.moveTo(px,py); else ctx.lineTo(px,py); }
+  // 머리쪽으로 살짝 연장
+  const h=cells[0], hx=cx(h.x)+ox+D[hd].x*cell*0.36, hy=cy(h.y)+oy+D[hd].y*cell*0.36;
+  ctx.lineTo(hx,hy); ctx.stroke();
+  // 화살촉
+  const a=cell*0.26; ctx.fillStyle=color; ctx.beginPath();
+  const back={x:-D[hd].x,y:-D[hd].y}, side={x:-D[hd].y,y:D[hd].x};
+  ctx.moveTo(hx+D[hd].x*a, hy+D[hd].y*a);
+  ctx.lineTo(hx+back.x*a*0.6+side.x*a, hy+back.y*a*0.6+side.y*a);
+  ctx.lineTo(hx+back.x*a*0.6-side.x*a, hy+back.y*a*0.6-side.y*a);
+  ctx.closePath(); ctx.fill();
+  // 꼬리 점
+  const t=cells[cells.length-1]; ctx.fillStyle=color; ctx.beginPath(); ctx.arc(cx(t.x)+ox,cy(t.y)+oy,cell*0.10,0,7); ctx.fill();
+  ctx.restore();
+}
+
+function sampleTrack(track,cum,arc){
+  const L=cum[cum.length-1];
+  if(arc<=0){ const dx=track[1].x-track[0].x, dy=track[1].y-track[0].y, m=Math.hypot(dx,dy)||1; return {x:track[0].x,y:track[0].y,dx:dx/m,dy:dy/m}; }
+  if(arc>=L){ const a=track[track.length-2], b=track[track.length-1], dx=b.x-a.x, dy=b.y-a.y, m=Math.hypot(dx,dy)||1; return {x:b.x,y:b.y,dx:dx/m,dy:dy/m}; }
+  for(let i=1;i<cum.length;i++){ if(arc<=cum[i]){ const t=(arc-cum[i-1])/((cum[i]-cum[i-1])||1); const a=track[i-1],b=track[i],dx=b.x-a.x,dy=b.y-a.y,m=Math.hypot(dx,dy)||1; return {x:a.x+dx*t,y:a.y+dy*t,dx:dx/m,dy:dy/m}; } }
+}
+function drawSnake(f){
+  const samp=f.vertArcs.map(a=>sampleTrack(f.track,f.cum,a+f.adv)); // 꼬리..머리
+  ctx.save(); ctx.globalAlpha=0.92; ctx.strokeStyle=f.color; ctx.lineWidth=Math.max(5,cell*0.16); ctx.lineCap='round'; ctx.lineJoin='round';
+  ctx.beginPath(); samp.forEach((p,i)=> i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)); ctx.stroke();
+  const h=samp[samp.length-1]; const ex=cell*0.36; const hx=h.x+h.dx*ex, hy=h.y+h.dy*ex;
+  ctx.beginPath(); ctx.moveTo(samp[samp.length-1].x,samp[samp.length-1].y); ctx.lineTo(hx,hy); ctx.stroke();
+  const a=cell*0.26, bx=-h.dx, by=-h.dy, sx=-h.dy, sy=h.dx; ctx.fillStyle=f.color; ctx.beginPath();
+  ctx.moveTo(hx+h.dx*a,hy+h.dy*a); ctx.lineTo(hx+bx*a*0.6+sx*a,hy+by*a*0.6+sy*a); ctx.lineTo(hx+bx*a*0.6-sx*a,hy+by*a*0.6-sy*a); ctx.closePath(); ctx.fill();
+  ctx.fillStyle=f.color; ctx.beginPath(); ctx.arc(samp[0].x,samp[0].y,cell*0.10,0,7); ctx.fill();
+  ctx.restore();
+}
+function tap(px,py){
+  const gx=Math.floor((px-pad)/cell), gy=Math.floor((py-pad)/cell);
+  if(!inb(gx,gy)) return; const id=occ[gy][gx]; if(id==null) return;
+  const ar=arrows.find(a=>a.id===id); if(!ar) return;
+  const h=ar.cells[0];
+  if(rayClear(h.x,h.y,ar.hd,ar.id)){
+    for(const c of ar.cells) occ[c.y][c.x]=null;
+    arrows=arrows.filter(a=>a.id!==id); remaining--; moves++; updateHud();
+    // 지렁이 탈출용 트랙: 꼬리→머리→머리방향 바깥(화면 밖)
+    const pts=ar.cells.map(c=>({x:cx(c.x),y:cy(c.y)}));
+    const track=[]; for(let i=pts.length-1;i>=0;i--) track.push(pts[i]);
+    const head=pts[0]; track.push({x:head.x+D[ar.hd].x*BW*1.7, y:head.y+D[ar.hd].y*BW*1.7});
+    const cum=[0]; for(let i=1;i<track.length;i++) cum.push(cum[i-1]+Math.hypot(track[i].x-track[i-1].x,track[i].y-track[i-1].y));
+    const vertArcs=[]; for(let i=0;i<track.length-1;i++) vertArcs.push(cum[i]); // 실제 몸통 꼭짓점(꼬리..머리)
+    flying.push({track,cum,vertArcs,trackLen:cum[cum.length-1],hd:ar.hd,color:ar.color,adv:0,sp:Math.max(12,cell*0.45)});
+    if(remaining===0) win();
+  } else { ar.shake=12; showToast('막혔어요!','#ff5a5a'); }
+}
+let toastT=null;
+function showToast(m,c){ toast.textContent=m; toast.style.color=c||'#fff'; toast.style.opacity=1; clearTimeout(toastT); toastT=setTimeout(()=>toast.style.opacity=0,600); }
+
+function pos(e){ const r=cv.getBoundingClientRect(); const x=(e.touches?e.touches[0].clientX:e.clientX)-r.left, y=(e.touches?e.touches[0].clientY:e.clientY)-r.top; return {x:x*(BW/r.width),y:y*(BW/r.height)}; }
+cv.addEventListener('mousedown',e=>{ if(state==='play'){const p=pos(e);tap(p.x,p.y);} });
+cv.addEventListener('touchstart',e=>{ if(state==='play'){const p=pos(e);tap(p.x,p.y);} e.preventDefault(); },{passive:false});
+
+document.getElementById('startBtn').onclick=()=>{ level=1; genLevel(); state='play'; startOv.classList.add('hidden'); };
+nextBtn.onclick=()=>{ level++; genLevel(); state='play'; overOv.classList.add('hidden'); };
+function win(){ state='win'; overTitle.textContent='레벨 '+level+' 클리어! 🎉'; overMsg.textContent='이동 '+moves+'번'; overOv.classList.remove('hidden'); }
+
+function loop(){
+  requestAnimationFrame(loop);
+  ctx.clearRect(0,0,BW,BW);
+  // 격자
+  ctx.strokeStyle='rgba(0,0,0,.05)';
+  for(let i=0;i<=N;i++){ ctx.beginPath(); ctx.moveTo(pad+i*cell,pad); ctx.lineTo(pad+i*cell,pad+N*cell); ctx.stroke(); ctx.beginPath(); ctx.moveTo(pad,pad+i*cell); ctx.lineTo(pad+N*cell,pad+i*cell); ctx.stroke(); }
+  for(const a of arrows){ let dx=0; if(a.shake>0){a.shake--; dx=Math.sin(a.shake*1.5)*3;} drawArrowPath(a.cells,a.hd,a.color,dx,0); }
+  for(let i=flying.length-1;i>=0;i--){ const f=flying[i]; f.adv+=f.sp; drawSnake(f);
+    if(f.adv>f.trackLen+cell*2) flying.splice(i,1); }
+}
+sizeFor(); loop();
+</script>
+</body>
+</html>

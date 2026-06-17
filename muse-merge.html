@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Muse Merge</title>
+<meta name="description" content="같은 동물을 합쳐 더 큰 동물로! 수박게임류 머지 퍼즐" />
+<meta property="og:title" content="Muse Merge" />
+<meta property="og:description" content="같은 동물을 합쳐 더 큰 동물로! 수박게임류 머지 퍼즐" />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="https://web-production-e2477.up.railway.app/games/assets/og/muse-merge.png" />
+<meta name="twitter:card" content="summary_large_image" />
+
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #14132a; overflow: hidden; font-family: -apple-system, "Malgun Gothic", system-ui, sans-serif; color:#fff; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { background: linear-gradient(180deg,#211f45,#14132a); touch-action: none; box-shadow: 0 0 50px rgba(124,92,255,.35); border-radius: 10px; }
+  .hud { position:absolute; top:12px; left:0; right:0; display:flex; justify-content:space-between; padding:0 20px; font-weight:700; font-size:18px; text-shadow:0 2px 6px rgba(0,0,0,.5); pointer-events:none; }
+  .overlay { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; text-align:center; background:rgba(8,8,20,.72); backdrop-filter:blur(4px); }
+  .overlay.hidden { display:none; }
+  h1 { font-size:32px; background:linear-gradient(90deg,#a99bff,#ffd34d); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  p { opacity:.85; font-size:15px; line-height:1.6; max-width:320px; }
+  button { font-size:18px; font-weight:700; padding:14px 34px; border:none; border-radius:14px; background:#7c5cff; color:#fff; cursor:pointer; box-shadow:0 6px 20px rgba(124,92,255,.5); }
+  button:active { transform:scale(.95); }
+  .badge { font-size:12px; opacity:.55; position:absolute; bottom:10px; width:100%; text-align:center; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div class="hud"><div id="score">점수 0</div><div id="best">최고 0</div></div>
+  <div id="start" class="overlay">
+    <h1>Muse Merge</h1>
+    <p>같은 구슬이 닿으면 <b style="color:#ffd34d">합쳐져서 커집니다</b>.<br/>좌우로 조준해 떨어뜨리세요.<br/>경고선을 넘기면 게임 오버!</p>
+    <button id="startBtn">시작하기</button>
+    <div class="badge">Muse Game Lab · 수박게임류 머지</div>
+  </div>
+  <div id="over" class="overlay hidden">
+    <h1>게임 오버</h1>
+    <p id="finalScore"></p>
+    <button id="retryBtn">다시하기</button>
+  </div>
+</div>
+<script>
+const cv=document.getElementById('game'), ctx=cv.getContext('2d');
+const scoreEl=document.getElementById('score'), bestEl=document.getElementById('best');
+const startOv=document.getElementById('start'), overOv=document.getElementById('over'), finalEl=document.getElementById('finalScore');
+
+// 보드 크기(고정 논리좌표, DPR 스케일)
+let W=380, H=560, DPR=1;
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  const availH=window.innerHeight-0, availW=Math.min(window.innerWidth,420);
+  let w=availW, h=w*560/380;
+  if(h>availH){ h=availH; w=h*380/560; }
+  W=380; H=560;
+  cv.style.width=w+'px'; cv.style.height=h+'px';
+  cv.width=W*DPR; cv.height=H*DPR; ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+addEventListener('resize',resize); resize();
+
+// 레벨 정의(반지름/색/점수)
+const LV=[
+  {r:14,c:'#ff7eb6'},{r:19,c:'#ffd34d'},{r:25,c:'#7cf5a0'},{r:32,c:'#5cd0ff'},
+  {r:40,c:'#7c5cff'},{r:50,c:'#ff8a5c'},{r:62,c:'#ff5a8a'},{r:76,c:'#54e0c7'},{r:92,c:'#ffd34d'}
+];
+// 단계별 동물 이미지(투명 PNG, OpenAI gpt-image-1 생성). 이미지 로드 전엔 색 원으로 폴백.
+const IMG=LV.map((_,i)=>{ const im=new Image(); im.src='assets/merge/lvl'+(i+1)+'.png'; return im; });
+const BG=new Image(); BG.src='assets/merge/bg.png';
+const G=0.45, FRICT=0.99, REST=0.18, TOPLINE=90;
+let balls, score, best=+(localStorage.getItem('muse_merge_best')||0), state='start';
+let aimX=W/2, nextLv=0, cooldown=0, overTimer=0;
+bestEl.textContent='최고 '+best;
+
+function rng(n){ return Math.floor(Math.random()*n); }
+function reset(){ balls=[]; score=0; nextLv=rng(3); cooldown=0; overTimer=0; scoreEl.textContent='점수 0'; }
+
+function addBall(x,y,lv,vx=0,vy=0){ balls.push({x,y,lv,vx,vy,r:LV[lv].r,merged:false,born:performance.now()}); }
+
+function drop(){
+  if(cooldown>0||state!=='play') return;
+  const lv=nextLv; const r=LV[lv].r;
+  addBall(Math.max(r+4,Math.min(W-r-4,aimX)), TOPLINE-10, lv, 0, 0);
+  nextLv=rng(3); cooldown=22;
+}
+
+// 입력
+function setAim(e){ const rect=cv.getBoundingClientRect(); const cx=(e.touches?e.touches[0].clientX:e.clientX)-rect.left; aimX=cx*(W/rect.width); }
+cv.addEventListener('mousemove',e=>setAim(e));
+cv.addEventListener('mousedown',e=>{setAim(e);});
+cv.addEventListener('mouseup',e=>{setAim(e);drop();});
+cv.addEventListener('touchstart',e=>{setAim(e);e.preventDefault();},{passive:false});
+cv.addEventListener('touchmove',e=>{setAim(e);e.preventDefault();},{passive:false});
+cv.addEventListener('touchend',e=>{drop();e.preventDefault();},{passive:false});
+addEventListener('keydown',e=>{ if(e.key==='ArrowLeft')aimX-=18; if(e.key==='ArrowRight')aimX+=18; if(e.key===' ')drop(); aimX=Math.max(8,Math.min(W-8,aimX)); });
+
+document.getElementById('startBtn').onclick=()=>{reset();state='play';startOv.classList.add('hidden');};
+document.getElementById('retryBtn').onclick=()=>{reset();state='play';overOv.classList.add('hidden');};
+
+let pops=[];
+function physics(){
+  for(const b of balls){
+    b.vy+=G; b.x+=b.vx; b.y+=b.vy; b.vx*=FRICT;
+    if(b.x-b.r<0){b.x=b.r;b.vx*=-REST;} if(b.x+b.r>W){b.x=W-b.r;b.vx*=-REST;}
+    if(b.y+b.r>H){b.y=H-b.r;b.vy*=-REST;b.vx*=0.96;}
+  }
+  // 충돌 + 머지
+  for(let i=0;i<balls.length;i++){
+    for(let j=i+1;j<balls.length;j++){
+      const a=balls[i],b=balls[j]; if(a.merged||b.merged)continue;
+      let dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy), min=a.r+b.r;
+      if(d<min&&d>0){
+        if(a.lv===b.lv && a.lv<LV.length-1){
+          a.merged=b.merged=true;
+          const nx=(a.x+b.x)/2, ny=(a.y+b.y)/2, nl=a.lv+1;
+          score+=(nl)*2; scoreEl.textContent='점수 '+score;
+          pops.push({x:nx,y:ny,r:LV[nl].r,a:1});
+          a._spawn={x:nx,y:ny,lv:nl};
+          continue;
+        }
+        if(a.lv===b.lv && a.lv===LV.length-1){
+          // 최고 단계(호랑이) 2마리 → 둘 다 펑! 보너스
+          a.merged=b.merged=true;
+          score+=30; scoreEl.textContent='점수 '+score;
+          pops.push({x:a.x,y:a.y,r:a.r,a:1}); pops.push({x:b.x,y:b.y,r:b.r,a:1});
+          continue;
+        }
+        // 분리
+        const ov=(min-d)/2, ux=dx/d, uy=dy/d;
+        a.x-=ux*ov; a.y-=uy*ov; b.x+=ux*ov; b.y+=uy*ov;
+        const p=(a.vx-b.vx)*ux+(a.vy-b.vy)*uy;
+        if(p>0){ a.vx-=p*ux*0.5; a.vy-=p*uy*0.5; b.vx+=p*ux*0.5; b.vy+=p*uy*0.5; }
+      }
+    }
+  }
+  // 머지 결과 처리
+  const spawns=balls.filter(b=>b._spawn).map(b=>b._spawn);
+  balls=balls.filter(b=>!b.merged);
+  for(const s of spawns) addBall(s.x,s.y,s.lv,0,-1.5);
+  // 게임오버 판정: 정착한 공이 경고선 위
+  let danger=false;
+  for(const b of balls){ if(b.y-b.r<TOPLINE && Math.abs(b.vy)<0.6 && performance.now()-b.born>800){danger=true;break;} }
+  if(danger){ overTimer++; if(overTimer>60) gameOver(); } else overTimer=Math.max(0,overTimer-2);
+}
+
+function gameOver(){
+  state='over';
+  if(score>best){best=score;localStorage.setItem('muse_merge_best',best);bestEl.textContent='최고 '+best;}
+  finalEl.textContent='점수 '+score+'  ·  최고 '+best;
+  overOv.classList.remove('hidden');
+}
+
+function drawBall(b){
+  const img=IMG[b.lv];
+  if(img && img.complete && img.naturalWidth){
+    const d=b.r*2.5; // PNG 투명 여백 보정 — 동물이 히트박스(원)에 꽉 차게(닿아야 머지되는 착시 해결)
+    ctx.drawImage(img, b.x-d/2, b.y-d/2, d, d);
+  } else {
+    ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,7);
+    const g=ctx.createRadialGradient(b.x-b.r*0.3,b.y-b.r*0.3,b.r*0.2,b.x,b.y,b.r);
+    g.addColorStop(0,'#ffffff'); g.addColorStop(0.25,LV[b.lv].c); g.addColorStop(1,LV[b.lv].c);
+    ctx.fillStyle=g; ctx.shadowColor=LV[b.lv].c; ctx.shadowBlur=10; ctx.fill(); ctx.shadowBlur=0;
+  }
+}
+
+function loop(){
+  requestAnimationFrame(loop);
+  ctx.clearRect(0,0,W,H);
+  // 배경 이미지(어울리는 파스텔 하늘/초원) + 가독성용 살짝 어둡게
+  if(BG.complete && BG.naturalWidth){ ctx.drawImage(BG,0,0,W,H); ctx.fillStyle='rgba(20,19,42,.18)'; ctx.fillRect(0,0,W,H); }
+  // 경고선
+  ctx.strokeStyle=overTimer>0?'rgba(255,90,90,.9)':'rgba(255,255,255,.18)';
+  ctx.setLineDash([6,6]); ctx.beginPath(); ctx.moveTo(0,TOPLINE); ctx.lineTo(W,TOPLINE); ctx.stroke(); ctx.setLineDash([]);
+  if(state==='play'){
+    if(cooldown>0)cooldown--;
+    physics();
+    // 조준 가이드 + 다음 구슬
+    const r=LV[nextLv].r, gx=Math.max(r+4,Math.min(W-r-4,aimX));
+    ctx.globalAlpha=0.25; ctx.strokeStyle='#fff'; ctx.beginPath(); ctx.moveTo(gx,TOPLINE); ctx.lineTo(gx,H); ctx.stroke(); ctx.globalAlpha=1;
+    if(cooldown<=0){ ctx.globalAlpha=0.85; drawBall({x:gx,y:TOPLINE-10,r,lv:nextLv}); ctx.globalAlpha=1; }
+  }
+  for(const b of balls) drawBall(b);
+  for(let i=pops.length-1;i>=0;i--){const p=pops[i];p.a-=0.06;p.r+=2;if(p.a<=0){pops.splice(i,1);continue;}ctx.globalAlpha=p.a;ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.stroke();}ctx.globalAlpha=1;ctx.lineWidth=1;
+}
+loop();
+</script>
+</body>
+</html>

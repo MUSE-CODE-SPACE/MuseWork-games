@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Muse Star Catcher</title>
+<meta name="description" content="바구니로 별을 받고 폭탄을 피하라! 무료 브라우저 아케이드" />
+<meta property="og:title" content="Muse Star Catcher" />
+<meta property="og:description" content="바구니로 별을 받고 폭탄을 피하라! 무료 브라우저 아케이드" />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="https://web-production-e2477.up.railway.app/games/assets/og/star-catcher.png" />
+<meta name="twitter:card" content="summary_large_image" />
+
+<style>
+  :root { --bg1:#0f1020; --bg2:#1b1d3a; --accent:#7c5cff; --gold:#ffd34d; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg1); overflow: hidden; font-family: -apple-system, "Malgun Gothic", system-ui, sans-serif; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  canvas { background: linear-gradient(180deg, var(--bg2), var(--bg1)); touch-action: none; display: block; box-shadow: 0 0 60px rgba(124,92,255,.35); }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; color: #fff; text-align: center; background: rgba(8,8,20,.72); backdrop-filter: blur(4px); }
+  .overlay.hidden { display: none; }
+  h1 { font-size: 34px; letter-spacing: .5px; background: linear-gradient(90deg,#a99bff,#ffd34d); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  p { opacity: .85; font-size: 15px; line-height: 1.6; max-width: 320px; }
+  button { font-size: 18px; font-weight: 700; padding: 14px 34px; border: none; border-radius: 14px; background: var(--accent); color: #fff; cursor: pointer; box-shadow: 0 6px 20px rgba(124,92,255,.5); transition: transform .08s; }
+  button:active { transform: scale(.95); }
+  .hud { position: absolute; top: 14px; left: 0; right: 0; display: flex; justify-content: space-between; padding: 0 18px; color: #fff; font-weight: 700; font-size: 18px; pointer-events: none; text-shadow: 0 2px 6px rgba(0,0,0,.5); }
+  .badge { font-size: 12px; opacity: .6; position:absolute; bottom:10px; width:100%; text-align:center; color:#fff; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div class="hud"><div id="score">⭐ 0</div><div id="best">최고 0</div><div id="lives">❤❤❤</div></div>
+  <div id="start" class="overlay">
+    <h1>Muse Star Catcher</h1>
+    <p>바구니를 움직여 떨어지는 <b style="color:#ffd34d">별</b>을 받으세요.<br/><b style="color:#ff6b6b">폭탄</b>은 피하세요!<br/><br/>← → 키 또는 손가락으로 좌우 이동</p>
+    <button id="startBtn">시작하기</button>
+    <div class="badge">Muse Game Lab · Claude + Higgsfield 워크플로 데모</div>
+  </div>
+  <div id="over" class="overlay hidden">
+    <h1>게임 오버</h1>
+    <p id="finalScore">점수 0</p>
+    <button id="retryBtn">다시하기</button>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('game'), ctx = cv.getContext('2d');
+const scoreEl = document.getElementById('score'), bestEl = document.getElementById('best'), livesEl = document.getElementById('lives');
+const startOv = document.getElementById('start'), overOv = document.getElementById('over'), finalEl = document.getElementById('finalScore');
+
+let W, H, DPR;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  const maxW = Math.min(window.innerWidth, 480), maxH = window.innerHeight;
+  W = maxW; H = maxH;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize); resize();
+
+let best = +(localStorage.getItem('muse_best') || 0);
+bestEl.textContent = '최고 ' + best;
+
+let state = 'start';
+let player, items, score, lives, spawnT, speed, t;
+
+function reset() {
+  player = { x: W/2, y: H - 70, w: 78, h: 26, vx: 0 };
+  items = []; score = 0; lives = 3; spawnT = 0; speed = 1; t = 0;
+  scoreEl.textContent = '⭐ 0'; livesEl.textContent = '❤❤❤';
+}
+
+function spawn() {
+  const isBomb = Math.random() < 0.22 + Math.min(speed * 0.04, 0.18);
+  items.push({ x: 24 + Math.random() * (W - 48), y: -24, r: 14, bomb: isBomb, vy: (2.2 + Math.random() * 1.6) * speed, spin: Math.random()*6 });
+}
+
+// input
+let left = false, right = false, targetX = null;
+addEventListener('keydown', e => { if (e.key === 'ArrowLeft') left = true; if (e.key === 'ArrowRight') right = true; });
+addEventListener('keyup', e => { if (e.key === 'ArrowLeft') left = false; if (e.key === 'ArrowRight') right = false; });
+function pointer(e) { const r = cv.getBoundingClientRect(); const cx = (e.touches ? e.touches[0].clientX : e.clientX) - r.left; targetX = cx; }
+cv.addEventListener('mousedown', pointer); cv.addEventListener('mousemove', e => { if (e.buttons) pointer(e); });
+cv.addEventListener('touchstart', e => { pointer(e); e.preventDefault(); }, {passive:false});
+cv.addEventListener('touchmove', e => { pointer(e); e.preventDefault(); }, {passive:false});
+cv.addEventListener('touchend', () => { targetX = null; });
+cv.addEventListener('mouseup', () => { targetX = null; });
+
+document.getElementById('startBtn').onclick = () => { reset(); state = 'play'; startOv.classList.add('hidden'); };
+document.getElementById('retryBtn').onclick = () => { reset(); state = 'play'; overOv.classList.add('hidden'); };
+
+function drawStar(x, y, r, rot, color) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.beginPath();
+  for (let i = 0; i < 5; i++) {
+    ctx.lineTo(Math.cos((18 + i*72) * Math.PI/180) * r, -Math.sin((18 + i*72) * Math.PI/180) * r);
+    ctx.lineTo(Math.cos((54 + i*72) * Math.PI/180) * r*0.45, -Math.sin((54 + i*72) * Math.PI/180) * r*0.45);
+  }
+  ctx.closePath(); ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 14; ctx.fill(); ctx.restore();
+}
+
+let stars = Array.from({length: 40}, () => ({ x: Math.random(), y: Math.random(), s: Math.random()*1.6+0.3 }));
+
+function loop() {
+  requestAnimationFrame(loop);
+  ctx.clearRect(0, 0, W, H);
+  // bg stars
+  ctx.fillStyle = 'rgba(255,255,255,.5)';
+  for (const s of stars) { s.y += 0.0006; if (s.y > 1) s.y = 0; ctx.globalAlpha = s.s/2; ctx.fillRect(s.x*W, s.y*H, s.s, s.s); }
+  ctx.globalAlpha = 1;
+
+  if (state !== 'play') return;
+  t++;
+  speed = 1 + t / 1800;
+
+  // move player
+  if (targetX != null) { player.x += (targetX - player.x) * 0.35; }
+  else { if (left) player.vx -= 1.4; if (right) player.vx += 1.4; player.vx *= 0.82; player.x += player.vx; }
+  player.x = Math.max(player.w/2, Math.min(W - player.w/2, player.x));
+
+  // spawn
+  if (--spawnT <= 0) { spawn(); spawnT = Math.max(22, 55 - t/40); }
+
+  // update items
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]; it.y += it.vy; it.spin += 0.05;
+    // catch test
+    if (it.y + it.r > player.y - player.h/2 && it.y - it.r < player.y + player.h/2 && Math.abs(it.x - player.x) < player.w/2 + it.r) {
+      if (it.bomb) { lives--; livesEl.textContent = '❤'.repeat(Math.max(lives,0)); flash = 8; if (lives <= 0) gameOver(); }
+      else { score += 1; scoreEl.textContent = '⭐ ' + score; pop.push({x:it.x,y:it.y,a:1}); }
+      items.splice(i, 1); continue;
+    }
+    if (it.y - it.r > H) { items.splice(i, 1); }
+  }
+
+  // draw items
+  for (const it of items) {
+    if (it.bomb) {
+      ctx.beginPath(); ctx.arc(it.x, it.y, it.r, 0, 7); ctx.fillStyle = '#ff5a5a'; ctx.shadowColor='#ff5a5a'; ctx.shadowBlur=12; ctx.fill(); ctx.shadowBlur=0;
+      ctx.fillStyle='#fff'; ctx.font='bold 14px sans-serif'; ctx.textAlign='center'; ctx.fillText('✕', it.x, it.y+5);
+    } else { drawStar(it.x, it.y, it.r, it.spin, '#ffd34d'); }
+  }
+  // pop effects
+  for (let i = pop.length-1; i>=0; i--){ const p=pop[i]; p.y-=1; p.a-=0.04; if(p.a<=0){pop.splice(i,1);continue;} ctx.globalAlpha=p.a; ctx.fillStyle='#fff'; ctx.font='bold 16px sans-serif'; ctx.textAlign='center'; ctx.fillText('+1',p.x,p.y);} ctx.globalAlpha=1;
+
+  // draw player (basket)
+  ctx.save();
+  if (flash>0){flash--; ctx.globalAlpha=flash%2?0.4:1;}
+  const px=player.x-player.w/2, py=player.y-player.h/2;
+  ctx.fillStyle='#7c5cff'; ctx.beginPath();
+  ctx.moveTo(px,py); ctx.lineTo(px+player.w,py); ctx.lineTo(px+player.w-10,py+player.h); ctx.lineTo(px+10,py+player.h); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#a99bff'; ctx.fillRect(px,py,player.w,5);
+  ctx.restore();
+}
+let flash=0; let pop=[];
+function gameOver() {
+  state = 'over';
+  if (score > best) { best = score; localStorage.setItem('muse_best', best); bestEl.textContent='최고 '+best; }
+  finalEl.textContent = '점수 ' + score + '  ·  최고 ' + best;
+  overOv.classList.remove('hidden');
+}
+loop();
+</script>
+</body>
+</html>
