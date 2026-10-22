@@ -10,6 +10,7 @@
 <meta property="og:type" content="website" />
 <meta property="og:image" content="https://web-production-e2477.up.railway.app/games/assets/og/muse-merge.png" />
 <meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" href="assets/td/ui/app_icon.png" />
 
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -69,7 +70,7 @@ const LV=[
 const IMG=LV.map((_,i)=>{ const im=new Image(); im.src='assets/merge/lvl'+(i+1)+'.png'; return im; });
 const BG=new Image(); BG.src='assets/merge/bg.png';
 const G=0.45, FRICT=0.99, REST=0.18, TOPLINE=90;
-let balls, score, best=+(localStorage.getItem('muse_merge_best')||0), state='start';
+let balls=[], score=0, best=+(localStorage.getItem('muse_merge_best')||0), state='start';
 let aimX=W/2, nextLv=0, cooldown=0, overTimer=0;
 bestEl.textContent='최고 '+best;
 
